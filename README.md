@@ -5,14 +5,13 @@ An intelligent conversational campus helpdesk: a fine-tuned **microsoft/DialoGPT
 ```
 backend/
   campusassist/
-    config.py      paths, base model, generation settings (max tokens, temperature, top-k/p, repetition penalty)
-    data.py        Cornell Movie-Dialogs: download → parse → clean → pair → train/val/test split
+    config.py      paths, base model, generation settings (greedy decoding, max tokens, repetition)
+    campus_data.py real college dataset (Kaggle, UET Lahore Q&A): download → group → train/val/test split
     train.py       DialoGPT fine-tuning: causal LM loss, AdamW, warmup+linear LR, grad clipping, AMP, val loss, checkpoints
     generator.py   fine-tuned model inference (tokenize context → generate → decode)
     retrieval.py   TF-IDF + cosine similarity baseline
-    evaluate.py    BLEU + latency on held-out test split, human-relevance (1–5) rating sheet
+    evaluate.py    exact-answer accuracy, BLEU + latency on held-out questions, human-relevance (1–5) sheet
     db.py          SQLite: users, login tokens, chat sessions, messages, feedback (PRD §16 schema)
-    campus_faq.json campus questions and answers, the source of the campus training data
     api.py         FastAPI: auth, chat (stored), comparison, chat history, feedback, staff summary
   tests/           PyTest unit + API integration tests
 frontend/          React (Vite) + Tailwind + Axios: login/sign-up, chat with history sidebar,
@@ -32,42 +31,30 @@ pip install -r requirements.txt
 ## 2. Data preparation
 
 ```bash
-python -m campusassist.data
+python -m campusassist.campus_data
 ```
 
-Downloads the corpus into `data/raw/` and writes `data/processed/{train,val,test}.jsonl` (90/5/5 split, seed 42).
+Downloads the [UET Administrative Chatbot dataset](https://www.kaggle.com/datasets/ashirmaqbool1611/uet-administrative-chatbot) from Kaggle into `data/raw/uet/`. It holds about 800 real student questions with official answers from the University of Engineering and Technology (UET), Lahore: DMC/transcripts, degrees, fees, results, attendance, migration, hostels and more. The script groups the questions by answer (562 distinct answers) and writes `data/campus/{train,val,test}.jsonl`.
+
+When an answer was asked in two or more ways, the last phrasing is held out for testing (142 questions); with three or more, the second-to-last is held out for validation (30). The test score therefore measures questions worded in a way the model never saw. Training phrasings are augmented with casual variants ("hi, ...", "can you tell me ...", lowercase).
+
+No movie or other general-chat data is used.
 
 ## 3. Fine-tune DialoGPT-small
 
 ```bash
-python -m campusassist.train --epochs 1 --max-train 50000 --batch-size 8
+python -m campusassist.train --epochs 15
 ```
 
-The best checkpoint (lowest validation loss) and the tokenizer are saved to `models/dialogpt-campusassist/`. Losses are logged to `training_log.json` in the same folder. Use `--max-train 0` to train on the full split. On a 4 GB GPU, keep the batch size at 8 or lower.
-
-## 3b. Campus fine-tuning
-
-This step teaches the model your college's answers. It builds a campus dataset from `campus_faq.json`, then continues training the movie-tuned model on campus pairs mixed with some movie dialogue, so the model can still make small talk.
-
-```bash
-python -m campusassist.campus_data      # campus_faq.json → data/campus/{train,val,test}.jsonl
-cp -r models/dialogpt-campusassist models/dialogpt-movies   # first time only: keep the movie-only model
-python -m campusassist.train --init models/dialogpt-movies --max-train 10000 --max-val 500 \
-       --campus-repeat 10 --epochs 2 --eval-every 500
-python -m campusassist.evaluate --campus   # accuracy on campus phrasings never seen in training
-```
-
-For each entry, the last phrasing is held out for testing and the second-to-last for validation. The test score therefore measures how well the model handles wordings it never saw. The best checkpoint is chosen by campus validation loss. The Retrieval baseline also searches the campus training pairs.
-
-**After editing `campus_faq.json` with your college's real information, re-run these steps and restart the backend.** The model only knows what was in the file when it was trained.
+Starts from the pretrained `microsoft/DialoGPT-small` and trains only on the college data. The best checkpoint (lowest validation loss) and the tokenizer are saved to `models/dialogpt-campusassist/`, with losses in `training_log.json`. On a 4 GB GPU, keep the batch size at 8 or lower.
 
 ## 4. Evaluate
 
 ```bash
-python -m campusassist.evaluate --n 500
+python -m campusassist.evaluate
 ```
 
-This writes `data/eval/results.json` (BLEU and average latency for both models) and `data/eval/human_ratings.csv`. Fill in the `*_relevance_1to5` columns of the CSV, then run:
+This writes `data/eval/results.json` (exact-answer accuracy, BLEU and average latency for both models on the held-out questions) and `data/eval/human_ratings.csv`. Fill in the `*_relevance_1to5` columns of the CSV, then run:
 
 ```bash
 python -m campusassist.evaluate --score-human
@@ -91,7 +78,7 @@ python -m campusassist.db create-staff "Helpdesk Staff" staff@yourcollege.edu
 
 All data (users, chats, feedback) is stored in `backend/data/campusassist.db`. Set `CAMPUSASSIST_DB` to use a different file.
 
-If no fine-tuned checkpoint exists yet, the API serves the pretrained DialoGPT-small and `/api/v1/model` reports `"fine_tuned": false`. The retrieval model loads only once `data/processed/train.jsonl` exists.
+If no fine-tuned checkpoint exists yet, the API serves the pretrained DialoGPT-small and `/api/v1/model` reports `"fine_tuned": false`. The retrieval model loads only once `data/campus/train.jsonl` exists.
 
 ### Docker
 
@@ -101,22 +88,14 @@ Run steps 2 and 3 first. The containers mount `backend/data` and `backend/models
 docker compose up --build                     # http://localhost:8080
 ```
 
-## Campus knowledge file
+## Using your own college's data
 
-[backend/campusassist/campus_faq.json](backend/campusassist/campus_faq.json) is the source of the campus training data, and is not used at chat time. Each entry lists several ways students ask one question, plus the answer:
-
-```json
-{ "questions": ["main phrasing", "other ways students ask it", "..."], "answer": "the answer" }
-```
-
-Each entry needs at least 4 phrasings, because the last two are held out for validation and testing. 6–7 phrasings work best.
-
-**The shipped answers are made-up placeholders**, and they are not marked as such. Replace them with your college's real details, then re-run the campus fine-tuning steps (section 3b) and restart the backend.
+The answers are UET Lahore's, so they are real but specific to that university. To serve another college, build `data/campus/{train,val,test}.jsonl` from its questions and answers (`campus_data.build` takes a list of `{"questions": [...], "answer": "..."}`), retrain (section 3) and restart the backend.
 
 ## Features
 
 - **Authentication.** Sign up and log in with an email and password. Passwords are stored as salted scrypt hashes. Logging in returns a token that is valid for 7 days, and logging out revokes it. There are two roles: student and staff.
-- **Chat storage.** Every conversation is saved. The sidebar lists past chats, and you can reopen or delete them. DialoGPT uses the last 6 stored messages of the conversation as context.
+- **Chat storage.** Every conversation is saved. The sidebar lists past chats, and you can reopen or delete them. DialoGPT answers each question on its own, because the college data is single-turn Q&A.
 - **Feedback.** Every bot reply can be rated 1–5 stars, with an optional comment. Ratings on the Model comparison page are the PRD's human relevance evaluation. Staff see averages per model and recent comments on the **Feedback dashboard**.
 - **UI.** Login and sign-up page, chat history sidebar, suggested questions, typing indicator, and a mobile layout with a slide-out menu.
 

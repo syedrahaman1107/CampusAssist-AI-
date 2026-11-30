@@ -1,27 +1,27 @@
 import { Logo } from './ui'
 
 const FEATURES = [
-  ['Campus answers', 'Library hours, fees, exams, hostel, transport and more, answered in seconds by a model trained on campus questions.'],
-  ['Fine-tuned AI model', 'A DialoGPT-small model fine-tuned on 50,000 dialogue pairs and on campus questions, so it handles both small talk and college queries.'],
+  ['Real university answers', 'Degrees, transcripts, fees, results, attendance, hostels and more, from the official answers of UET Lahore.'],
+  ['Fine-tuned AI model', 'A DialoGPT-small model fine-tuned only on about 800 real student questions from a Kaggle university dataset.'],
   ['Saved conversations', 'Every chat is stored in your account. Pick up where you left off, or delete a conversation at any time.'],
   ['Feedback that counts', 'Rate any reply from 1 to 5 stars. Helpdesk staff see the ratings on a dashboard and use them to improve answers.'],
 ]
 
 const STEPS = [
-  ['Ask', 'Type a question in plain language, like “when does the library close?”'],
+  ['Ask', 'Type a question in plain language, like “what is the minimum attendance for exams?”'],
   ['Get an answer', 'The AI model you choose replies: the fine-tuned DialoGPT writes an answer, or the retrieval model finds the closest one.'],
   ['Rate it', 'Give the reply a star rating so the helpdesk team knows what works.'],
 ]
 
 const STATS = [
-  ['72.5%', 'of unseen campus questions answered exactly right by the fine-tuned model'],
-  ['40', 'campus topics covered'],
-  ['50,000', 'dialogue pairs used for fine-tuning'],
+  ['24.6%', 'of unseen college questions answered exactly right by the fine-tuned model'],
+  ['562', 'official answers learned'],
+  ['786', 'real student questions used for fine-tuning'],
   ['2', 'AI approaches compared: generative and retrieval'],
 ]
 
-const TOPICS = ['College timings', 'Library', 'Fees', 'Exams & results', 'Attendance', 'Hostel', 'Canteen', 'Wi-Fi & portal',
-  'Certificates', 'ID card', 'Scholarships', 'Placements', 'Transport', 'Admissions', 'Labs', 'Holidays', 'Sports & clubs', 'Grievances']
+const TOPICS = ['DMC & transcripts', 'Degrees', 'Fees & challans', 'Results & CGPA', 'Grades', 'Attendance', 'Summer semester',
+  'Credit hours', 'Hostels & mess', 'Transport', 'Admissions & seats', 'Supervisors', 'Department contacts', 'Campus directions', 'Migration', 'Readmission']
 
 export default function Landing({ onLogin, onRegister }) {
   return (
@@ -46,7 +46,7 @@ export default function Landing({ onLogin, onRegister }) {
           <div>
             <h1 className="text-4xl font-semibold leading-tight md:text-5xl">Your campus helpdesk, open around the clock.</h1>
             <p className="mt-5 max-w-xl text-lg text-slate-300">
-              CampusAssist AI answers student questions about college life instantly, from library timings to fee deadlines, and saves every conversation so you can come back to it.
+              CampusAssist AI answers student questions about university rules and services instantly, from degree fees to attendance rules, and saves every conversation so you can come back to it.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <button onClick={onRegister} className="rounded-xl bg-blue-600 px-6 py-3 font-medium text-white hover:bg-blue-500">Create a free account</button>
@@ -59,16 +59,16 @@ export default function Landing({ onLogin, onRegister }) {
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" aria-hidden /> CampusAssist AI
             </div>
             <div className="space-y-3 pt-4 text-sm">
-              <p className="ml-auto w-fit max-w-[80%] rounded-2xl rounded-br-sm bg-blue-700 px-4 py-2 text-white">Where can I see my timetable?</p>
+              <p className="ml-auto w-fit max-w-[80%] rounded-2xl rounded-br-sm bg-blue-700 px-4 py-2 text-white">What is the minimum attendance required for exams?</p>
               <div className="max-w-[85%]">
                 <p className="rounded-2xl rounded-bl-sm bg-white px-4 py-2 shadow-sm ring-1 ring-slate-200">
-                  Your class timetable is on the student portal under Academics &gt; Timetable, and on the notice board outside your department.
+                  Minimum 75% attendance is required in a subject to pass.
                 </p>
                 <span className="mt-1 inline-block text-xs text-slate-500">Fine-tuned DialoGPT-small</span>
               </div>
-              <p className="ml-auto w-fit max-w-[80%] rounded-2xl rounded-br-sm bg-blue-700 px-4 py-2 text-white">Thanks!</p>
+              <p className="ml-auto w-fit max-w-[80%] rounded-2xl rounded-br-sm bg-blue-700 px-4 py-2 text-white">What is degree fee?</p>
               <div className="max-w-[85%]">
-                <p className="w-fit rounded-2xl rounded-bl-sm bg-white px-4 py-2 shadow-sm ring-1 ring-slate-200">You're very welcome.</p>
+                <p className="w-fit rounded-2xl rounded-bl-sm bg-white px-4 py-2 shadow-sm ring-1 ring-slate-200">Fee for degree is Rs. 1000/-.</p>
                 <span className="mt-1 inline-block text-xs text-slate-500">Fine-tuned DialoGPT-small</span>
               </div>
               <div className="flex items-center gap-1 pt-1 text-base text-amber-500" aria-label="Rated 5 out of 5">★★★★★</div>

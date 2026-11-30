@@ -1,44 +1,34 @@
 # Model Card: CampusAssist DialoGPT-small (fine-tuned)
 
 **Base model:** microsoft/DialoGPT-small (117M parameters). It is a decoder-only autoregressive Transformer, used as-is; this project fine-tunes its weights and does not add a separate encoder, decoder or attention mechanism.
-**Training data:** Cornell Movie-Dialogs Corpus. Each example is a pair of consecutive lines from one conversation, and each line is at most 40 words. The split is 90/5/5 (seed 42).
-**Objective:** causal language modelling. Each example is formatted as `context<eos>response<eos>`, and the loss is computed only on the response tokens.
-**Training setup:** AdamW (learning rate 5e-5), 5% linear warmup followed by linear decay, gradient clipping at 1.0, fp16 autocast on GPU. A checkpoint is saved whenever validation loss reaches a new best.
-**Generation settings:** `max_new_tokens=60`, `temperature=0.7`, `top_k=50`, `top_p=0.92`, `repetition_penalty=1.0`, `no_repeat_ngram_size=3` (a penalty above 1.0 also penalized <eos>, so replies never ended). These are set in `backend/campusassist/config.py`.
-**Baseline:** TF-IDF (1–2 grams) with cosine similarity over the inputs in the training split; it returns the response paired with the closest input.
+
+**Training data:** only real college data, with no movie or other general-chat dialogue. The source is the [UET Administrative Chatbot dataset](https://www.kaggle.com/datasets/ashirmaqbool1611/uet-administrative-chatbot) on Kaggle (`Quries_in_English.xlsx`): 786 student questions with 562 distinct official answers from the University of Engineering and Technology (UET), Lahore. The answers cover DMC/transcripts, degrees, fees and challans, results, CGPA and grades, attendance, summer semester, hostels, transport, admissions and seats, and department contacts.
+
+**Splits:** questions are grouped by answer. When an answer was asked in two or more ways, the last phrasing is held out for testing (142 questions); with three or more, the second-to-last is held out for validation (30). Every other phrasing is used for training, with casual variants added ("hi, ...", "can you tell me ...", lowercase). The training set has 3,037 pairs.
+
+**Objective:** causal language modelling. Each example is formatted as `question<eos>answer<eos>`, and the loss is computed only on the answer tokens. Each example is capped at 384 tokens; the 3 longest answers lose their ends.
+
+**Training setup:** started from pretrained DialoGPT-small and trained for 10 epochs (15,190 steps, batch size 2) on an RTX 3050 4 GB, which took about 26 minutes. It used AdamW (learning rate 5e-5), 5% linear warmup then linear decay, gradient clipping at 1.0, and fp16 autocast. Every 1,000 steps the model answers the 30 validation questions greedily, and the checkpoint that gets the most of them exactly right is kept; validation loss breaks ties. Selecting by loss alone kept an epoch-2 model that scored only 15.5%, because loss rises while the model is still learning more exact answers.
+
+**Generation settings:** greedy decoding (`do_sample=False`), so a question always gets the learned answer rather than a random variation; `max_new_tokens=256`, `repetition_penalty=1.0`, `no_repeat_ngram_size=3`. A penalty above 1.0 also penalizes `<eos>`, so replies never ended. Only the latest question is sent to the model, because the training data is single-turn. These are set in `backend/campusassist/config.py`.
+
+**Baseline:** TF-IDF (1–2 grams) with cosine similarity over the training questions; it returns the answer paired with the closest question.
 
 ## Evaluation
 
-The numbers come from `python -m campusassist.evaluate`; copy them in from `backend/data/eval/results.json`.
+These numbers come from `python -m campusassist.evaluate` (`backend/data/eval/results.json`). The test set is the 142 held-out questions, phrased in ways neither model saw in training. DialoGPT replies were generated greedily.
 
-| Model | BLEU | Avg latency | Human relevance (1–5) |
+| Model | Exact-answer accuracy | BLEU | Avg latency |
 |---|---|---|---|
-| Fine-tuned DialoGPT-small | 0.0010 | 32 ms (GPU, greedy) | _tbd_ |
-| Retrieval baseline | 0.0221 | 26 ms | _tbd_ |
+| Fine-tuned DialoGPT-small (most accurate checkpoint, step 7,000 of 15,190) | 24.6% | 0.32 | 101 ms (GPU) |
+| Same model, checkpoint chosen by lowest validation loss (epoch 2) | 15.5% | 0.20 | 114 ms |
+| Retrieval baseline (TF-IDF) | 55.6% | 0.57 | 0.6 ms |
 
-Run: 1 epoch on 50,000 training pairs (6,250 steps, batch 8, about 20 min on an RTX 3050 4 GB). Validation loss fell from 3.42 to 3.29 (perplexity from 30.7 to 26.9). BLEU was measured on 500 held-out test pairs.
-Retrieval scores higher on BLEU because it returns real movie lines whose wording overlaps the references; that does not mean its replies are more relevant. The human ratings decide that.
-
-## Campus fine-tuning
-
-The served model (`models/dialogpt-campusassist`) continues training from the movie-tuned model (kept in `models/dialogpt-movies`). It trained for 2 epochs on 10,000 movie pairs plus the campus dataset repeated 10 times. The campus dataset is 845 pairs generated from the 40-topic `campus_faq.json`. The checkpoint was chosen by campus validation loss, which fell to 0.03. Movie validation loss rose slightly, from 3.29 to 3.38, so the model can still make small talk.
-
-Test set: 40 campus phrasings never seen in training, one per campus topic. Replies were generated greedily.
-
-| Model | Exact-answer accuracy | BLEU |
-|---|---|---|
-| DialoGPT, movie-only (before) | 0% | 0.00002 |
-| **DialoGPT, campus fine-tuned** | **72.5%** | **0.80** |
-| Retrieval (movie + campus pairs, TF-IDF) | 32.5% | 0.35 |
-
-Most DialoGPT errors gave the answer for a related topic. For example, "mess charges" got the fee-payment answer and "help desk" got the computer-lab answer. A few were the right answer with a small typo ("8: 00 PM"). Retrieval fails mainly when a short query shares more words with a movie line than with a campus question.
-
-**The campus answers are made-up placeholders** (timings, fees, room numbers, phone numbers). They no longer carry an "[EXAMPLE]" tag, so they read like real facts. The model has memorised them. Put real data into `campus_faq.json` and retrain before anyone relies on the answers.
+Validation accuracy reached 30% (9 of 30) at step 7,000 and stayed there, so that checkpoint is served. On phrasings it was trained on, it answers 57% exactly. It often gives an answer from the right topic but not the exact one (for example, "How to get DMC?" got "From LMS"). Retrieval does better here because most test questions share key words, such as "DMC", "degree" or "hostel", with a training question. Human relevance ratings (1–5) are still to be collected with `python -m campusassist.evaluate --score-human`.
 
 ## Limitations
 
-- The training data is movie dialogue, not real campus helpdesk logs. Replies are conversational and can be factually wrong about any real campus, so the model must not be used as an authoritative source of policy.
-- Movie scripts contain profanity and bias, and the model can reproduce both. No output filtering is applied.
-- BLEU is a weak measure of open-domain dialogue quality. Read it together with the human relevance ratings.
-
-The app has no separate FAQ lookup: every reply comes from the selected model. `campus_faq.json` is used only to build the campus training data.
+- **The answers belong to UET Lahore.** They are real, but another college's rules, fees and contacts differ. The 2019–2021 facts, such as office holders, fees and seat counts, may also be out of date. To serve another college, train on its own data.
+- The model only knows these 562 answers. It cannot make small talk, and a question outside these topics still gets the closest answer it learned, which is usually wrong.
+- No output filtering is applied, and the model must not be used as an authoritative source of policy without checking with the university.
+- BLEU rewards word overlap. Read it together with exact-answer accuracy and the human relevance ratings.

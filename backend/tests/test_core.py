@@ -7,7 +7,7 @@ os.environ["CAMPUSASSIST_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
 from fastapi.testclient import TestClient
 
 from campusassist import api, db
-from campusassist.data import clean, keep, line_ids, split
+from campusassist.campus_data import build, group, tidy
 from campusassist.evaluate import bleu
 from campusassist.retrieval import RetrievalBot
 
@@ -18,17 +18,10 @@ PAIRS = [
 ]
 
 
-def test_clean_and_filter():
-    assert clean("  Hello <u>there</u> ,  friend !") == "Hello there, friend!"
-    assert keep("hi") and not keep("") and not keep("w " * 41)
-    assert line_ids("['L194', 'L195', 'L196']\n") == ["L194", "L195", "L196"]
-
-
-def test_split_is_disjoint_and_complete():
-    pairs = [(str(i), str(i)) for i in range(100)]
-    train, val, test = split(pairs)
-    assert (len(train), len(val), len(test)) == (90, 5, 5)
-    assert set(train) | set(val) | set(test) == set(pairs)
+def test_tidy_and_group():
+    assert tidy("  Step  one\n\n 2)  two ") == "Step one\n2) two"
+    entries = group([("q1", "A"), ("q2", "A"), ("q1", "A"), ("q3", "B")])
+    assert entries == [{"questions": ["q1", "q2"], "answer": "A"}, {"questions": ["q3"], "answer": "B"}]
 
 
 def test_retrieval_finds_most_similar():
@@ -101,7 +94,7 @@ def test_chat_is_stored_with_context():
     sid = r["session_id"]
     assert r["response"] == "echo Hello" and r["message_id"]
     c.post("/api/v1/chat", json={"message": "Again", "session_id": sid}, headers=h)
-    assert api.bots["dialogpt"].seen[-1] == ["Hello", "echo Hello", "Again"]  # context comes from the DB
+    assert api.bots["dialogpt"].seen[-1] == ["Again"]  # single-turn, like the training data
 
     sessions = c.get("/api/v1/sessions", headers=h).json()
     assert [s["title"] for s in sessions] == ["Hello"]
@@ -138,11 +131,15 @@ def test_chat_validation():
 
 
 def test_campus_dataset_holds_out_phrasings():
-    from campusassist.campus_data import build
-    faq = [{"questions": ["a one?", "a two", "a three", "a four"], "answer": "A"}]
-    train, val, test = build(faq)
-    assert val == [("a three", "A")] and test == [("a four", "A")]
-    assert all(q not in ("a three", "a four") for q, _ in train) and ("a one?", "A") in train
+    entries = [{"questions": ["a one?", "a two", "a three"], "answer": "A"},
+               {"questions": ["b one", "b two"], "answer": "B"},
+               {"questions": ["c one"], "answer": "C"}]
+    train, val, test = build(entries)
+    assert val == [("a two", "A")] and test == [("a three", "A"), ("b two", "B")]
+    held = {q for q, _ in val + test}
+    assert all(q not in held for q, _ in train)
+    assert {("a one?", "A"), ("b one", "B"), ("c one", "C")} <= set(train)
+    assert entries[0]["questions"] == ["a one?", "a two", "a three"]  # input untouched
 
 
 def test_feedback_and_staff_summary():

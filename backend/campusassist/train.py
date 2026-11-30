@@ -1,6 +1,6 @@
-"""Fine-tune microsoft/DialoGPT-small with a causal LM objective (PRD 4.2 / 4.3 / 10.3).
+"""Fine-tune microsoft/DialoGPT-small on the real college dataset with a causal LM objective (PRD 4.2 / 4.3 / 10.3).
 
-Run: python -m campusassist.train --epochs 1 --max-train 50000
+Run: python -m campusassist.campus_data && python -m campusassist.train --epochs 10 --batch-size 2
 """
 import argparse
 import json
@@ -12,18 +12,15 @@ import torch
 from torch.utils.data import DataLoader
 from transformers import AutoModelForCausalLM, AutoTokenizer, get_linear_schedule_with_warmup
 
-from campusassist.config import BASE_MODEL, MAX_CONTEXT_TOKENS, MODEL_DIR
-from campusassist.campus_data import CAMPUS_DIR
-from campusassist.data import PROCESSED_DIR, read_jsonl
+from campusassist.campus_data import CAMPUS_DIR, read_jsonl
+from campusassist.config import BASE_MODEL, GENERATION, MAX_TRAIN_TOKENS, MODEL_DIR
 
 
-def encode(tokenizer, context: str, response: str, max_len: int = MAX_CONTEXT_TOKENS):
-    """context<eos>response<eos>; loss only on the response tokens."""
+def encode(tokenizer, context: str, response: str, max_len: int = MAX_TRAIN_TOKENS):
+    """context<eos>response<eos>; loss only on the response tokens. Very long answers are cut at the end."""
     ctx = tokenizer.encode(context + tokenizer.eos_token)
-    rsp = tokenizer.encode(response + tokenizer.eos_token)
-    ids = (ctx + rsp)[-max_len:]
-    labels = ([-100] * len(ctx) + rsp)[-max_len:]
-    return ids, labels
+    rsp = tokenizer.encode(response + tokenizer.eos_token)[:max_len - len(ctx)]
+    return ctx + rsp, [-100] * len(ctx) + rsp
 
 
 def collate(batch, pad_id):
@@ -56,18 +53,27 @@ def evaluate_loss(model, dl, device):
     return total / max(n, 1)
 
 
+@torch.no_grad()
+def answer_accuracy(model, tokenizer, rows, device):
+    """Share of questions whose greedy reply is exactly the reference answer (what the app serves)."""
+    model.eval()
+    right = 0
+    for r in rows:
+        ids = torch.tensor([tokenizer.encode(r["context"] + tokenizer.eos_token)], device=device)
+        out = model.generate(ids, attention_mask=torch.ones_like(ids), pad_token_id=tokenizer.eos_token_id, **GENERATION)
+        right += tokenizer.decode(out[0, ids.shape[1]:], skip_special_tokens=True).strip() == r["response"]
+    model.train()
+    return right / len(rows)
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--epochs", type=int, default=1)
-    p.add_argument("--batch-size", type=int, default=8)
+    p.add_argument("--epochs", type=int, default=10)
+    p.add_argument("--batch-size", type=int, default=2)  # long answers need small batches on a 4 GB GPU
     p.add_argument("--lr", type=float, default=5e-5)
-    p.add_argument("--max-train", type=int, default=50000, help="cap training pairs (0 = all)")
-    p.add_argument("--max-val", type=int, default=2000)
-    p.add_argument("--eval-every", type=int, default=1000)
-    p.add_argument("--init", default=BASE_MODEL, help="model to start from (e.g. the movie-tuned checkpoint)")
+    p.add_argument("--eval-every", type=int, default=200)
+    p.add_argument("--init", default=BASE_MODEL, help="model to start from")
     p.add_argument("--out", default=str(MODEL_DIR))
-    p.add_argument("--campus-repeat", type=int, default=0,
-                   help="add data/campus/train.jsonl this many times; checkpoints are then chosen on campus val loss")
     args = p.parse_args()
     out = Path(args.out)
 
@@ -75,21 +81,15 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(args.init)
     model = AutoModelForCausalLM.from_pretrained(args.init, dtype=torch.float32).to(device)  # fp32 master weights; autocast does fp16 math
 
-    train_rows = read_jsonl(PROCESSED_DIR / "train.jsonl")
-    if args.max_train:
-        train_rows = train_rows[:args.max_train]
-    val_dls = {"movie": loader(tokenizer, read_jsonl(PROCESSED_DIR / "val.jsonl")[:args.max_val], args.batch_size, False)}
-    if args.campus_repeat:
-        train_rows = train_rows + read_jsonl(CAMPUS_DIR / "train.jsonl") * args.campus_repeat
-        val_dls["campus"] = loader(tokenizer, read_jsonl(CAMPUS_DIR / "val.jsonl"), args.batch_size, False)
-    select_on = "campus" if args.campus_repeat else "movie"
-    train_dl = loader(tokenizer, train_rows, args.batch_size, True)
+    train_dl = loader(tokenizer, read_jsonl(CAMPUS_DIR / "train.jsonl"), args.batch_size, True)
+    val_rows = read_jsonl(CAMPUS_DIR / "val.jsonl")
+    val_dl = loader(tokenizer, val_rows, args.batch_size, False)
 
     optim = torch.optim.AdamW(model.parameters(), lr=args.lr)
     steps = len(train_dl) * args.epochs
     sched = get_linear_schedule_with_warmup(optim, int(0.05 * steps), steps)
     scaler = torch.amp.GradScaler(enabled=device == "cuda")
-    log, best, step = [], math.inf, 0
+    log, best, step = [], (-1.0, 0.0), 0
     out.mkdir(parents=True, exist_ok=True)
 
     model.train()
@@ -110,11 +110,13 @@ def main():
             if step % 100 == 0:
                 print(f"epoch {epoch} step {step}/{steps} loss {loss.item():.4f} ({time.time()-t0:.0f}s)")
             if step % args.eval_every == 0 or step == steps:
-                vals = {name: evaluate_loss(model, dl, device) for name, dl in val_dls.items()}
-                log.append({"step": step, "train_loss": loss.item(), **{f"{n}_val_loss": v for n, v in vals.items()}})
-                print("  " + "  ".join(f"{n}_val_loss {v:.4f} (ppl {math.exp(v):.1f})" for n, v in vals.items()))
-                if vals[select_on] < best:  # checkpoint only on improvement
-                    best = vals[select_on]
+                val = evaluate_loss(model, val_dl, device)
+                acc = answer_accuracy(model, tokenizer, val_rows, device)
+                log.append({"step": step, "train_loss": loss.item(), "val_loss": val, "val_accuracy": acc})
+                print(f"  val_loss {val:.4f} (ppl {math.exp(val):.1f})  val_accuracy {acc:.1%}")
+                # Keep the checkpoint that answers most unseen questions exactly; val loss breaks ties.
+                if (acc, -val) > best:
+                    best = (acc, -val)
                     model.save_pretrained(out)
                     tokenizer.save_pretrained(out)
                     print(f"  saved checkpoint -> {out}")

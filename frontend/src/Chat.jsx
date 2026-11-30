@@ -3,12 +3,12 @@ import { api, errorText, MODELS } from './api'
 import { Rating, Typing } from './ui'
 
 const SUGGESTIONS = [
-  'What are the library timings?',
-  'When is the fee deadline?',
-  'When do exams start?',
-  'How do I apply for hostel?',
-  'How do I connect to campus wifi?',
-  'I lost my ID card',
+  'What is the minimum attendance required for exams?',
+  'How many days are required to get DMC?',
+  'What is degree fee?',
+  'Hostel timings for boys and girls hostels?',
+  'What is least CGPA requirement to pursue studies at UET?',
+  'Is university transportation facility available?',
 ]
 
 export default function Chat({ user, sessionId, onSessionCreated }) {

@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field
 
 from campusassist import db
 from campusassist.config import BASE_MODEL, MODEL_VERSION
-from campusassist.data import PROCESSED_DIR, read_jsonl
+from campusassist.campus_data import CAMPUS_DIR, read_jsonl
 
-MAX_HISTORY = 6  # turns of stored context fed to DialoGPT
+MAX_HISTORY = 1  # the college data is single-turn Q&A, so earlier turns only confuse DialoGPT
 MODELS = ("dialogpt", "retrieval")
 bots: dict = {}
 
@@ -22,17 +22,13 @@ def load_bots():
     from campusassist.generator import DialoGPTBot
     from campusassist.retrieval import RetrievalBot
     bots["dialogpt"] = DialoGPTBot()
-    train = PROCESSED_DIR / "train.jsonl"
-    if train.exists():
+    if (CAMPUS_DIR / "train.jsonl").exists():
         bots["retrieval"] = RetrievalBot(retrieval_corpus())
 
 
 def retrieval_corpus() -> list[dict]:
-    """Movie dialogue pairs plus the campus training pairs (if built), so retrieval can answer campus questions."""
-    from campusassist.campus_data import CAMPUS_DIR
-    rows = read_jsonl(PROCESSED_DIR / "train.jsonl")
-    campus = CAMPUS_DIR / "train.jsonl"
-    return rows + read_jsonl(campus) if campus.exists() else rows
+    """The college training pairs: the same data the fine-tuned model learned from."""
+    return read_jsonl(CAMPUS_DIR / "train.jsonl")
 
 
 @asynccontextmanager
