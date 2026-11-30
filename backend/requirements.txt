@@ -1,0 +1,8 @@
+torch
+transformers>=4.44
+fastapi
+uvicorn[standard]
+scikit-learn
+nltk
+pytest
+httpx
